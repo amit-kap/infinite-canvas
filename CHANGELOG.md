@@ -4,7 +4,45 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased] — 0.2.0
+## [Unreleased] — 0.3.0
+
+The canvas becomes something you navigate rather than something you look at: a map with one
+control, gestures that never fight the app, and screens that are real viewports.
+
+### Added
+
+- **Screen sizes**: every frame carries a size in `layout.json`, shown as a chip in its label
+  (`1280×800`) and switchable from it — `Mobile 390×844`, `Desktop 1280×800`,
+  `Large 1920×1080`. The iframe reflows live; `Fit`, the minimap, spacing, collision and
+  alignment all use the frame's own size instead of one hardcoded viewport.
+- **Snap to grid** is now a switch in the top bar (on by default, `S` to toggle), persisted
+  with the layout. ⌥ still overrides it for a single drag.
+- **A drag grip** on every frame label, so it is obvious the label is the handle.
+- **Trackpad/mouse parity for navigation**: drag empty canvas to pan (left, middle or right
+  button), ⇧-drag to marquee, a plain click to clear; flick and it coasts to a stop; the
+  minimap's view rectangle can be scrubbed and keeps the point you grabbed.
+- **Scroll chaining inside frames**: a wheel over a screen scrolls that screen until it has
+  nothing left to scroll, then pans the canvas — two-finger panning no longer dies on the
+  part of the canvas covered by screens. ⌘/Ctrl-wheel always zooms.
+
+### Changed
+
+- **Zoom and Fit moved into the map panel**: one control in the corner with the minimap, the
+  zoom reading (click it for 100%), `−` / `+` and `Fit`.
+- **Duplicate is `D`**, not `⌘D` — Chrome owns ⌘D (bookmark this page) and never delivers it.
+- Fine-grained wheel zoom (~1.2× per notch instead of 1.4×), and flights ease in and out over
+  a distance-aware duration instead of a fixed 300ms.
+- Frame labels reserve room for the size chip; the size menu is a small popover under it.
+- Snapping keeps frames on the 24px grid: a neighbour's edge only pulls if that edge is itself
+  on the grid. With snapping off, edges *and* centres pull, for exact free placement.
+
+### Removed
+
+- **Lines between screens.** A fork used to draw a wire to its parent, which turned a map into
+  a prototype graph. Proximity is the only relationship the canvas asserts now; `parent` is no
+  longer written to `layout.json`.
+
+## [0.2.0] — 2026-10-25
 
 Turning the prototype into a CLI you install instead of a folder you copy. All seven phases
 of `PLAN.md` are built and verified, including on a second, unrelated app and from an

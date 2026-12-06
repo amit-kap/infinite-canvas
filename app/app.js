@@ -1069,22 +1069,8 @@
     if (e.code === 'Space') post('key', { key: ' ', down: false });
   });
 
-  // A wheel over an iframe never reaches the canvas, which used to freeze zoom
-  // the moment the pointer was over a screen. Hand ⌘/Ctrl-wheel to the parent.
-  document.addEventListener(
-    'wheel',
-    (e) => {
-      if (!e.ctrlKey && !e.metaKey) return;
-      e.preventDefault();
-      post('wheel', {
-        deltaY: e.deltaY,
-        deltaMode: e.deltaMode,
-        x: e.clientX,
-        y: e.clientY,
-      });
-    },
-    { passive: false }
-  );
+  // Wheel handling lives in the injected glue (public/glue.js): one owner, so
+  // a wheel over the demo cannot be forwarded twice.
 
   function isField(el) {
     return el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);

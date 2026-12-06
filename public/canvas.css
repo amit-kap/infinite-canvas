@@ -79,6 +79,9 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .tb--primary { background: var(--ink); border-color: var(--ink); color: #fff; }
 .tb--primary:hover { background: #000; }
 .tb--icon { width: 30px; padding: 0; justify-content: center; }
+#snapBtn { color: #9d9d96; }
+#snapBtn[aria-pressed="true"] { color: var(--accent); background: var(--accent-bg); border-color: #ccd4fb; }
+#snapBtn svg { display: block; }
 .tb__count {
   min-width: 16px; height: 16px; padding: 0 4px;
   border-radius: 999px;
@@ -135,8 +138,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
   position: absolute;
   top: 0;
   left: 0;
-  width: 1280px;
-  height: 800px;
 }
 
 .frame__screen {
@@ -235,8 +236,39 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .frame.is-selected .frame__check { background: var(--accent); border-color: var(--accent); }
 
+/* The grip says "this is a handle" before you find out by accident. The whole
+   label drags; the dots just make that legible. */
+.frame__grip {
+  width: 7px;
+  height: 14px;
+  flex: none;
+  margin-right: -2px;
+  background-image: radial-gradient(circle, #adada5 0.9px, transparent 1px);
+  background-size: 3.5px 4.5px;
+  background-position: 0 1px;
+  opacity: 0.7;
+  cursor: grab;
+}
+.frame__label:hover .frame__grip { opacity: 1; }
+.is-dragging .frame__grip { cursor: grabbing; }
+
 .frame__title { font-size: 12px; font-weight: 600; }
 .frame__route { font-size: 11px; color: var(--muted); }
+/* The size is part of the label, not a settings dialog: it is the first thing
+   you want to know about a frame that is not 1280 wide. */
+.frame__size {
+  margin-left: 1px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.frame__size:hover { color: var(--ink-2); background: #f0f0ec; }
 .frame__badge {
   min-width: 16px; height: 16px; padding: 0 4px;
   border-radius: 999px;
@@ -319,75 +351,84 @@ button { font: inherit; color: inherit; cursor: pointer; }
   border-radius: 2px;
 }
 
-/* ---------------------------------------------------------------- zoom */
-
-#zoom {
-  position: fixed;
-  left: 14px;
-  bottom: 14px;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  box-shadow: 0 1px 2px rgba(23, 23, 26, 0.04);
-  z-index: var(--z-float);
-}
-
-#zoom[hidden] { display: none; }
-
-#zoom button {
-  width: 26px; height: 24px;
-  border: 0; background: none;
-  border-radius: 6px;
-  color: var(--ink-2);
-  font-size: 13px;
-  display: grid; place-items: center;
-}
-#zoom button:hover { background: #f4f4f1; }
-#zoomLabel {
-  min-width: 44px;
-  text-align: center;
-  font-size: 11.5px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-/* ---------------------------------------------------------------- minimap */
+/* ---------------------------------------------------------------- map control
+   One control, not three: the map, the zoom reading and Fit are the same job —
+   knowing where you are and moving there. Keeping them in one panel means the
+   eye has one place to go instead of hunting the corners. */
 
 #minimap {
   position: fixed;
   right: 14px;
   bottom: 14px;
+  width: 208px;
   padding: 8px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 9px;
-  box-shadow: 0 1px 2px rgba(23, 23, 26, 0.04);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px -18px rgba(23, 23, 26, 0.4), 0 1px 2px rgba(23, 23, 26, 0.04);
   z-index: var(--z-float);
   transition: right 180ms ease-out;
 }
+#minimap[hidden] { display: none; }
 body.has-drawer #minimap { right: 334px; }
 
-#mmFrames { position: relative; cursor: pointer; overflow: hidden; border-radius: 2px; }
+#mmFrames {
+  position: relative;
+  width: 190px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: #f7f7f4;
+  cursor: grab;
+  touch-action: none;
+}
+#minimap.is-scrubbing #mmFrames { cursor: grabbing; }
 .mm {
   position: absolute;
-  background: #e2e2dc;
+  background: #deded7;
   border-radius: 2px;
   cursor: pointer;
 }
 .mm:hover { background: #c9c9c1; }
 .mm.is-selected { background: var(--accent); }
-.mm.is-focused { background: #9aa8f5; }
 #mmView {
   position: absolute;
-  border: 1px solid var(--accent);
-  background: rgba(47, 84, 235, 0.07);
+  border: 1.5px solid var(--ink-2);
   border-radius: 2px;
   pointer-events: none;
+  /* Dim what you cannot see rather than tinting what you can: a filled rect in
+     the accent colour reads as a selected frame, which is a different thing. */
+  box-shadow: 0 0 0 999px rgba(23, 23, 26, 0.06);
 }
+
+#mmBar {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+}
+#mmBar button {
+  height: 24px;
+  min-width: 26px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  border-radius: 6px;
+  color: var(--ink-2);
+  font-size: 12px;
+  display: grid;
+  place-items: center;
+}
+#mmBar button:hover { background: #f4f4f1; }
+#zoomLabel {
+  min-width: 44px;
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+#zoomFit { margin-left: auto; }
+.mmbar__sep { width: 1px; height: 14px; margin: 0 4px; background: var(--line); }
 
 /* ---------------------------------------------------------------- selection bar */
 
@@ -594,32 +635,4 @@ body.has-drawer #selbar { left: calc((100vw - 320px) / 2); }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
-}
-
-/* ---------------------------------------------------------------- wires
-   A flow is drawn, not stored: the path lives in the world layer so it pans
-   and zooms with everything else. Stroke is non-scaling, so a wire stays a
-   hairline at 20% and a hairline at 200% instead of turning into a rope. */
-
-#wires {
-  position: absolute;
-  left: 0;
-  top: 0;
-  width: 1px;
-  height: 1px;
-  overflow: visible;
-  pointer-events: none;
-  z-index: 0;
-}
-
-#wires .wire {
-  fill: none;
-  stroke: #b9b9b2;
-  stroke-width: 1.5px;
-  stroke-dasharray: 5 5;
-  vector-effect: non-scaling-stroke;
-}
-
-#wires .wire__head {
-  fill: #b9b9b2;
 }

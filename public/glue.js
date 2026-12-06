@@ -64,14 +64,42 @@
     announce();
   });
 
-  // A wheel over an iframe never reaches the canvas, which would freeze zoom the
-  // moment the pointer sat on a screen.
+  // A wheel over an iframe never reaches the canvas. Hand the gesture up when
+  // the app cannot use it (⌘/Ctrl always zooms; a plain scroll chains to the
+  // canvas once the content it is over has nothing left to scroll). Without
+  // that chaining, two-finger panning dies the moment the pointer sits on a
+  // screen — which, on a canvas full of screens, is most of the canvas.
+  function canScroll(el, dy) {
+    while (el && el !== document.body && el !== document.documentElement) {
+      if (el === document.scrollingElement) {
+        if (dy < 0 && el.scrollTop > 0) return true;
+        if (dy > 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 1) return true;
+      } else if (el.scrollHeight > el.clientHeight + 1) {
+        var s = window.getComputedStyle(el);
+        if (/(auto|scroll|overlay)/.test(s.overflowY)) {
+          if (dy < 0 && el.scrollTop > 0) return true;
+          if (dy > 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 1) return true;
+        }
+      }
+      el = el.parentElement;
+    }
+    return false;
+  }
+
   document.addEventListener(
     'wheel',
     function (e) {
-      if (!e.ctrlKey && !e.metaKey) return;
+      var zoom = e.ctrlKey || e.metaKey;
+      if (!zoom && canScroll(e.target, e.deltaY)) return;
       e.preventDefault();
-      post('wheel', { deltaY: e.deltaY, deltaMode: e.deltaMode, x: e.clientX, y: e.clientY });
+      post('wheel', {
+        deltaX: e.deltaX,
+        deltaY: e.deltaY,
+        deltaMode: e.deltaMode,
+        x: e.clientX,
+        y: e.clientY,
+        zoom: zoom,
+      });
     },
     { passive: false }
   );

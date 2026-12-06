@@ -15,6 +15,11 @@
     <div class="brand__tag">canvas</div>
   </div>
   <div class="bar__spacer"></div>
+  <button type="button" class="tb tb--icon" id="snapBtn" aria-pressed="true" aria-label="Snap to grid" title="Snap to grid (S)">
+    <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">
+      <path d="M3 1v14M8 1v14M13 1v14M1 3h14M1 8h14M1 13h14" fill="none" stroke="currentColor" stroke-width="1.1" />
+    </svg>
+  </button>
   <button type="button" class="tb" id="addBtn">Add screen</button>
   <button type="button" class="tb" id="commentsBtn">Comments <span class="tb__count" id="commentsCount" hidden>0</span></button>
   <button type="button" class="tb tb--icon" id="menuBtn" aria-label="More">···</button>
@@ -24,7 +29,6 @@
   <div id="grid" aria-hidden="true"></div>
   <div id="world">
     <div id="guides"></div>
-    <svg id="wires" aria-hidden="true"></svg>
     <div id="frames"></div>
   </div>
   <div id="empty" hidden>
@@ -33,20 +37,20 @@
   </div>
 </main>
 
-<div id="zoom" role="group" aria-label="Zoom">
-  <button type="button" id="zoomOut" aria-label="Zoom out">−</button>
-  <span id="zoomLabel">100%</span>
-  <button type="button" id="zoomIn" aria-label="Zoom in">+</button>
-  <button type="button" id="zoomFit" aria-label="Fit all screens">Fit</button>
-</div>
-
-<div id="minimap">
+<div id="minimap" role="group" aria-label="Map and zoom">
   <div id="mmFrames"><div id="mmView"></div></div>
+  <div id="mmBar">
+    <button type="button" id="zoomOut" aria-label="Zoom out" title="Zoom out">−</button>
+    <button type="button" id="zoomLabel" aria-label="Reset zoom to 100%" title="Reset zoom">100%</button>
+    <button type="button" id="zoomIn" aria-label="Zoom in" title="Zoom in">+</button>
+    <span class="mmbar__sep" aria-hidden="true"></span>
+    <button type="button" id="zoomFit" aria-label="Fit screens" title="Fit (0)">Fit</button>
+  </div>
 </div>
 
 <div id="selbar" hidden>
   <span id="selCount">0 screens</span>
-  <button type="button" class="selbar__ghost" id="dupeBtn">Duplicate</button>
+  <button type="button" class="selbar__ghost" id="dupeBtn" title="Duplicate (D)">Duplicate</button>
   <button type="button" class="selbar__ghost" id="commentBtn">Comment</button>
   <button type="button" class="selbar__btn" id="sendBtn">Send to agent</button>
   <button type="button" class="selbar__ghost" id="clearBtn">Clear</button>
@@ -73,6 +77,7 @@
 </aside>
 
 <div id="picker" class="popover" hidden></div>
+<div id="sizeMenu" class="popover" hidden></div>
 <div id="menu" class="popover" hidden></div>
 <div id="toast"></div>
 

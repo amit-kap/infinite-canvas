@@ -75,31 +75,47 @@ A screen's state lives in its URL, so a frame remembers where you left it: open 
 
 That gives you two ways to get a state onto the canvas:
 
-- **`Duplicate` (⌘D)** — forks a frame *at the state it is in right now*. Open the drawer, fork it, and the copy is a screen of its own; keep clicking in the copy and it moves on while the original stays put. This is how you build a flow: play with the real screen, fork the moments worth keeping, arrange them.
+- **`Duplicate` (D)** — forks a frame *at the state it is in right now*. Open the drawer, fork it, and the copy is a screen of its own; keep clicking in the copy and it moves on while the original stays put.
 - **`Add screen` → Any screen** — for states nothing can click into: no empty database, no failing request. Route plus token, and it is a frame.
 
-A fork remembers its parent, so the canvas draws the path you actually walked — a wire from the frame you forked to the frame it became. No flow is declared anywhere; the flow is where you put things. `Fit` frames the selection, so you can look at one flow at a time.
+Nothing is drawn between screens. A flow exists only as where you put the frames next to each other: you fork a moment, drag it where it belongs, and the order is the arrangement. There is no flow object, no arrows and no declared order to keep in sync — a canvas full of screens is the map, and proximity is the only relationship it asserts. `Fit` frames the selection, so you can look at one group at a time.
 
 Screen ids are `cases` and `cases~new-case`, and comments key off the id rather than the route, so a list and the same list with a drawer open have separate threads. A frame's label follows the app: it shows the screen's own name while it sits on its own route, then whatever route it has navigated to.
+
+### Screen size
+
+Every frame is a viewport, so every frame carries one. The label shows it (`1280×800`) and clicking it offers the three targets that matter:
+
+| | |
+|---|---|
+| Mobile | `390×844` |
+| Desktop | `1280×800` |
+| Large | `1920×1080` |
+
+The screen reflows live behind the menu, so a layout you checked at desktop width can be checked again at phone width without adding it twice. Size is stored per frame in `layout.json`, counted by `Fit`, the minimap and every collision and alignment test — a phone frame is a phone-sized object on the canvas, not a rescaled desktop one.
 
 ## Controls
 
 | | |
 |---|---|
-| Pan | two-finger scroll, space + drag, middle-drag, or arrow keys (⇧ = bigger step) |
-| Zoom | ⌘/Ctrl + scroll (works over a screen too), pinch, double-click empty canvas, or the zoom control |
-| Select | click a frame label, shift-click to add, drag on empty canvas to marquee |
-| Duplicate | `⌘D` / `Ctrl+D`, or `Duplicate` in the selection bar — forks the frame at its current state |
-| Move | drag a frame by its label, or by its body while zoomed out — lands on a 24px grid and snaps to a neighbour's edges and centres; hold ⌥ for free 1:1 movement; moves the whole selection |
+| Pan | drag empty canvas (any button), two-finger scroll, space + drag, arrow keys (⇧ = bigger step) |
+| Zoom | ⌘/Ctrl + scroll or pinch (works over a screen too), double-click empty canvas, or `−` / `100%` / `+` in the map panel |
+| Select | click a frame label, shift-click to add, ⇧-drag on empty canvas to marquee |
+| Duplicate | `D`, or `Duplicate` in the selection bar — forks the frame at its current state |
+| Move | drag a frame by its label (the grip says so), or by its body while zoomed out — snaps to the 24px grid and to a neighbour's edges; hold ⌥ for free 1:1 movement; moves the whole selection |
+| Snap | on by default; toggle it in the top bar or with `S`. ⌥ overrides it for a single drag |
+| Size | click the size chip in a frame's label |
 | Enter a screen | click a frame while zoomed out, double-click its label, or click its block in the minimap |
 | Search / jump | `Add screen` lists every screen; on-canvas ones fly you there |
 | Comment | select a screen → `Comment` → type → `Add comment` (⌘↵), or resolve it from the drawer |
 | Agent | select screens → `Send to agent` → comments appear on frames and in the drawer |
 | Fit / keys | `0` or `Fit` frames the selection, or everything if nothing is selected · 100% = `1` · remove = `Backspace` · clear = `Esc` |
 
-Below 50% zoom the frames are inert, so the canvas takes every gesture — including a press-and-drag that moves the frame and a plain click that flies into it. Above 50%, screens are live: tabs, filters, toggles, forms and row navigation all work. Zoom keeps working over a screen because the frame forwards ⌘-wheel to the canvas; a plain two-finger scroll over a screen scrolls that screen, and space + scroll pans the canvas from anywhere.
+The map panel in the corner is the whole navigation story in one place: the canvas in miniature, the zoom reading, `±`, and `Fit`. Drag the view rectangle to scrub, click anywhere on the map to jump there, click a screen's block to open it at 100%. The rectangle keeps the point you grabbed under your finger, so scrubbing is a drag, not a series of teleports.
 
-Motion is built for 1:1 feel: gestures write the camera immediately and the DOM once per animation frame, wheel pans glide to their target instead of jumping per notch, wheel notches accumulate onto a running zoom instead of restarting it, flights move the world point under the screen centre and interpolate zoom geometrically, and the dot grid is a composited layer rather than a repainted background.
+Below 50% zoom the frames are inert, so the canvas takes every gesture — including a press-and-drag that moves the frame and a plain click that flies into it. Above 50%, screens are live: tabs, filters, toggles, forms and row navigation all work. A wheel over a screen does what you mean: it scrolls the screen until the screen has nothing left to scroll, then the gesture chains to the canvas, so two-finger panning never dies on the 90% of the canvas that is covered by screens. ⌘/Ctrl-wheel always zooms, wherever the pointer is.
+
+Motion is built for 1:1 feel: gestures write the camera immediately and the DOM once per animation frame, a trackpad's continuous deltas are applied 1:1 while a mouse notch glides to its target, wheel notches accumulate onto a running zoom instead of restarting it, a flicked canvas keeps its velocity and settles, flights move the world point under the screen centre and interpolate zoom geometrically, and the dot grid is a composited layer rather than a repainted background.
 
 ## State lives in the project
 
@@ -162,6 +178,7 @@ canvas.config.mjs  the demo's manifest
 - Crawling needs your app to be URL-addressable and reachable from `/`; it costs a few seconds the first time, then caches in `localStorage` per origin.
 - The crawler follows links, so it finds routes but not overlays. Add those by hand (`Any screen`) or in the config.
 - Comments are text on a screen, not on a coordinate inside it. A frame is the unit of feedback.
+- A screen is one viewport width, not a responsive range. The size presets cover phone, laptop and wide desktop; an odd breakpoint is not configurable yet.
 - Watching is for a folder. A proxied dev server is not watched — it has HMR, which is better. An app served over a URL with no HMR will not update in place.
 - A CSS change is swapped in place; a script change reloads the frame. If a component keeps state in JS (an open wizard step, a half-typed form), a non-CSS edit resets it.
 - One canvas, one person: there is no merge, no presence, no conflict resolution on `.canvas/`.

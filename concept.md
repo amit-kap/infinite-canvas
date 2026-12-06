@@ -1,12 +1,13 @@
 ---
 name: Infinite canvas
-status: develop
+status: idea
 track: personal
 platform: web
 interest: See a whole app at once while building it — every screen live, side by side, and sendable to an agent
 next: Publish infinitecanvas, then run it against one of my real projects — does the proxy + crawler hold up outside the two test apps?
-updated: 2026-10-25
+updated: 2026-11-29
 ---
+
 # Infinite canvas
 
 > A dev-mode canvas that lays every screen of an app side by side — live, on mock data — so you can see the whole UX at once, rearrange it, and send screens to an agent for comments.
@@ -64,3 +65,6 @@ What the second app also showed: a crawler follows links, so a drawer behind a b
 ## Next action
 
 Publish `infinitecanvas`, then run `npx canvas --app <my real dev server>` on a project that has never seen this repo — and see whether the crawler finds the right screens or a config file is needed.
+
+## Notes
+2026-11-29: not relevant right now

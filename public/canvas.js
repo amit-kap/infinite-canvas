@@ -7,12 +7,20 @@
   // Screens added by hand (a drawer the crawler cannot see). They live in
   // layout.json next to the frames, so they survive a reload.
   let ADDED = [];
-  // A fork remembers its parent frame id; the wires are drawn from that.
-  let wiresDirty = false;
   let ROUTER = 'path';
   let APP_TITLE = '';
+  // Snapping is the default; it is a preference, not a rule. Stored with the
+  // layout so it travels with the project.
+  let snapOn = true;
   const FW = 1280;
   const FH = 800;
+  // A screen is a viewport, and viewports differ. Presets rather than free
+  // width/height fields: three honest targets beat a number nobody can type.
+  const SIZES = [
+    { id: 'mobile', label: 'Mobile', w: 390, h: 844 },
+    { id: 'desktop', label: 'Desktop', w: 1280, h: 800 },
+    { id: 'large', label: 'Large', w: 1920, h: 1080 },
+  ];
   const SNAP = 24;
   // Gaps are chosen so the layout pitch stays a multiple of SNAP: a frame
   // dropped on the grid can then line up exactly with an untouched neighbour.
@@ -30,7 +38,6 @@
   const grid = document.getElementById('grid');
   const world = document.getElementById('world');
   const framesEl = document.getElementById('frames');
-  const wires = document.getElementById('wires');
   const zoomLabel = document.getElementById('zoomLabel');
   const selbar = document.getElementById('selbar');
   const selCount = document.getElementById('selCount');
@@ -39,11 +46,11 @@
   const drawerCount = document.getElementById('drawerCount');
   const commentsCount = document.getElementById('commentsCount');
   const picker = document.getElementById('picker');
+  const sizeMenu = document.getElementById('sizeMenu');
   const menuEl = document.getElementById('menu');
   const mmFrames = document.getElementById('mmFrames');
   const mmView = document.getElementById('mmView');
   const minimap = document.getElementById('minimap');
-  const zoomCtl = document.getElementById('zoom');
   const composer = document.getElementById('composer');
   const composerText = document.getElementById('composerText');
   const composerTitle = document.getElementById('composerTitle');
@@ -59,6 +66,7 @@
   const addBtn = document.getElementById('addBtn');
   const commentsBtn = document.getElementById('commentsBtn');
   const menuBtn = document.getElementById('menuBtn');
+  const snapBtn = document.getElementById('snapBtn');
   const emptyEl = document.getElementById('empty');
   const emptyAdd = document.getElementById('emptyAdd');
 
@@ -202,24 +210,18 @@
       world.style.setProperty('--label', String(cam.z < 0.3 ? Math.max(0.3, cam.z / 0.3) : 1));
       world.classList.toggle('is-far', cam.z < 0.5);
       zoomLabel.textContent = Math.round(cam.z * 100) + '%';
-      // The wire labels sit a fixed number of *screen* pixels off the line, so a
-      // zoom changes where they belong.
-      wiresDirty = true;
     }
     // The dot grid repeats every 28px, so the modulo keeps it in phase while
     // moving on the compositor instead of repainting the stage background.
     grid.style.transform = `translate3d(${cam.x % 28}px, ${cam.y % 28}px, 0)`;
     updateMinimapView();
-    if (wiresDirty) {
-      wiresDirty = false;
-      drawWires();
-    }
   }
 
   function stopAnim() {
     if (anim) cancelAnimationFrame(anim);
     anim = 0;
     stopGlide();
+    stopFling();
     zoomGoal = 0;
   }
 
@@ -256,6 +258,44 @@
     glide = requestAnimationFrame(step);
   }
 
+  // A flicked canvas should keep going and settle, like a map. Velocity comes
+  // from the last few pointer samples, so a slow drag stops dead and a fast one
+  // travels; the decay is per-frame-time, so it behaves the same at 60 and 120Hz.
+  let fling = 0;
+
+  function stopFling() {
+    if (fling) cancelAnimationFrame(fling);
+    fling = 0;
+  }
+
+  function startFling(vx, vy) {
+    stopGlide();
+    const speed = Math.hypot(vx, vy);
+    if (speed < 0.12) return;
+    const cap = 110;
+    const k = speed > cap ? cap / speed : 1;
+    let x = vx * k;
+    let y = vy * k;
+    let last = performance.now();
+    markLive();
+    function step(now) {
+      const dt = clamp((now - last) / 16.667, 0.2, 2.5);
+      last = now;
+      cam.x += x * dt;
+      cam.y += y * dt;
+      const damp = Math.pow(0.92, dt);
+      x *= damp;
+      y *= damp;
+      applyCam();
+      if (Math.hypot(x, y) > 0.08) fling = requestAnimationFrame(step);
+      else {
+        fling = 0;
+        markLive();
+      }
+    }
+    fling = requestAnimationFrame(step);
+  }
+
   let anim = 0;
   // While a wheel-zoom animation is running, further notches accumulate onto
   // its target instead of restarting from the current (half-way) zoom.
@@ -271,7 +311,9 @@
     }
     const from = { x: cam.x, y: cam.y, z: cam.z };
     const start = performance.now();
-    const d = dur || 300;
+    // Long flights get a little more time, so a jump across the canvas reads as
+    // travel instead of a cut. Short ones stay immediate.
+    const d = dur || clamp(220 + Math.hypot(target.x - cam.x, target.y - cam.y) * 0.06, 260, 520);
     // Fly by moving the world point under the screen centre and zooming
     // geometrically, rather than interpolating x/y/z linearly — a 20%→100%
     // flight otherwise spends most of its time arriving.
@@ -285,7 +327,7 @@
     markLive();
     function step(now) {
       const t = Math.min(1, (now - start) / d);
-      const e = 1 - Math.pow(1 - t, 3);
+      const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
       cam.z = from.z * Math.pow(rz, e);
       cam.x = cx - (ax + (bx - ax) * e) * cam.z;
       cam.y = cy - (ay + (by - ay) * e) * cam.z;
@@ -372,8 +414,8 @@
     set.forEach((f) => {
       x1 = Math.min(x1, f.x);
       y1 = Math.min(y1, f.y);
-      x2 = Math.max(x2, f.x + FW);
-      y2 = Math.max(y2, f.y + FH);
+      x2 = Math.max(x2, f.x + wOf(f));
+      y2 = Math.max(y2, f.y + hOf(f));
     });
     return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
   }
@@ -403,14 +445,16 @@
     const vw = viewW;
     const vh = viewH;
     const dw = drawer.hidden ? 0 : 320;
-    const z = full ? 1 : clamp(Math.min((vw - 120) / FW, (vh - 120) / FH), MINZ, 1);
+    const fw = wOf(frame);
+    const fh = hOf(frame);
+    const z = full ? 1 : clamp(Math.min((vw - 120) / fw, (vh - 120) / fh), MINZ, 1);
     // Centre in the space the drawer leaves, but never push the screen's left
     // edge off-screen — at 100% it can be wider than that space.
-    const x = Math.max((vw - dw - FW * z) / 2, 8) - frame.x * z;
+    const x = Math.max((vw - dw - fw * z) / 2, 8) - frame.x * z;
     flyTo(
       {
         x,
-        y: (vh - FH * z) / 2 - frame.y * z,
+        y: (vh - fh * z) / 2 - frame.y * z,
         z,
       },
       instant,
@@ -420,22 +464,36 @@
 
   // ---------------------------------------------------------------- frames
 
-  function addFrame(sid, x, y, id, routeOverride, stateOverride) {
+  const wOf = (f) => f.w || FW;
+  const hOf = (f) => f.h || FH;
+  const sizeLabel = (w, h) => w + '×' + h;
+
+  function sizeMatch(w, h) {
+    return SIZES.find((s) => s.w === w && s.h === h) || null;
+  }
+
+  function addFrame(sid, x, y, id, routeOverride, stateOverride, size) {
     const meta = screenMeta(sid);
     const route = routeOverride || meta.key;
     const state = typeof stateOverride === 'string' ? stateOverride : meta.state || '';
-    const frame = { id: id || 'f' + uid++, screen: sid, route, state, x, y, parent: null };
+    const w = (size && size.w) || FW;
+    const h = (size && size.h) || FH;
+    const frame = { id: id || 'f' + uid++, screen: sid, route, state, x, y, w, h };
     const src = frameSrc(route, state);
 
     const el = document.createElement('div');
     el.className = 'frame';
     el.dataset.id = frame.id;
+    el.style.width = w + 'px';
+    el.style.height = h + 'px';
     el.style.transform = `translate3d(${x}px, ${y}px, 0)`;
     el.innerHTML =
-      `<div class="frame__label" role="button" tabindex="-1" aria-label="${esc(meta.title)}">` +
+      `<div class="frame__label" tabindex="-1" aria-label="${esc(meta.title)}">` +
+      `<span class="frame__grip" aria-hidden="true"></span>` +
       `<span class="frame__check"></span>` +
       `<span class="frame__title">${esc(meta.title)}</span>` +
       `<span class="frame__route">${esc(routeLabel(route, state))}</span>` +
+      `<button type="button" class="frame__size" title="Screen size">${sizeLabel(w, h)}</button>` +
       `<span class="frame__badge" hidden></span>` +
       `</div>` +
       `<div class="frame__screen"><iframe src="${esc(src)}" title="${esc(meta.title)}"></iframe></div>`;
@@ -444,8 +502,17 @@
     frame.label = el.querySelector('.frame__label');
     frame.titleEl = el.querySelector('.frame__title');
     frame.routeEl = el.querySelector('.frame__route');
+    frame.sizeEl = el.querySelector('.frame__size');
     frame.badgeEl = el.querySelector('.frame__badge');
     frame.iframe = el.querySelector('iframe');
+
+    frame.sizeEl.addEventListener('pointerdown', (e) => e.stopPropagation());
+    frame.sizeEl.addEventListener('click', (e) => {
+      e.stopPropagation();
+      clearSelection();
+      select(frame.id);
+      openSizeMenu(frame, frame.sizeEl);
+    });
 
     framesEl.appendChild(el);
     frames.push(frame);
@@ -454,11 +521,26 @@
     return frame;
   }
 
+  // Resizing is instant and non-destructive: the iframe reflows to the new
+  // viewport, which is the whole point of having a mobile frame next to a
+  // desktop one.
+  function setFrameSize(frame, size) {
+    if (frame.w === size.w && frame.h === size.h) return;
+    frame.w = size.w;
+    frame.h = size.h;
+    frame.el.style.width = size.w + 'px';
+    frame.el.style.height = size.h + 'px';
+    frame.sizeEl.textContent = sizeLabel(size.w, size.h);
+    buildMinimap();
+    if (!sizeMenu.hidden) hideSizeMenu();
+    save();
+  }
+
   function updateEmpty() {
     const none = frames.length === 0;
     emptyEl.hidden = !none;
-    minimap.hidden = frames.length < 2;
-    zoomCtl.hidden = none;
+    // The map panel also carries zoom and Fit, so it stays for one screen.
+    minimap.hidden = none;
     if (none) {
       zoomLabel.textContent = '—';
     }
@@ -492,26 +574,29 @@
   }
 
   // A new screen takes the first free cell of the layout grid, so adding one
-  // never drops it on top of a neighbour.
-  function freeSlot() {
+  // never drops it on top of a neighbour. With mixed sizes "free" means the
+  // cell's rect does not intersect anything already on the canvas.
+  function freeSlot(w = FW, h = FH) {
     const pitchX = FW + GX;
     const pitchY = FH + GY;
-    const taken = new Set(
-      frames.map((f) => Math.round(f.x / pitchX) + ':' + Math.round(f.y / pitchY))
-    );
-    for (let i = 0; i < 400; i++) {
+    const overlaps = (x, y) =>
+      frames.some(
+        (f) => x < f.x + wOf(f) + GX / 2 && x + w > f.x - GX / 2 && y < f.y + hOf(f) + GY / 2 && y + h > f.y - GY / 2
+      );
+    for (let i = 0; i < 600; i++) {
       const col = i % COLS;
       const row = Math.floor(i / COLS);
-      if (!taken.has(col + ':' + row)) return [col * pitchX, row * pitchY];
+      const x = col * pitchX;
+      const y = row * pitchY;
+      if (!overlaps(x, y)) return [x, y];
     }
     return [0, 0];
   }
 
   // The one verb this canvas needed: take a live frame and keep what you are
-  // looking at. The copy carries the frame's *current* route and state, so a
-  // drawer you opened, a filter you applied, a case you just created — whatever
-  // the app put in the URL — survives as its own screen. Place it to the right
-  // and a flow builds itself out of the moments you chose to keep.
+  // looking at. The copy carries the frame's *current* route, state and size,
+  // so a drawer you opened, a filter you applied, a case you just created —
+  // whatever the app put in the URL — survives as its own screen.
   function duplicateSelected() {
     if (!selected.size) return;
     const sources = frames.filter((f) => selected.has(f.id));
@@ -520,16 +605,13 @@
     sources.forEach((src) => {
       const [x, y] = beside(src);
       const sid = src.state ? src.route + '~' + src.state : src.route;
-      const copy = addFrame(sid, x, y, null, src.route, src.state);
-      copy.parent = src.id;
-      created.push(copy);
+      created.push(addFrame(sid, x, y, null, src.route, src.state, { w: wOf(src), h: hOf(src) }));
     });
 
     selected.clear();
     created.forEach((f) => selected.add(f.id));
     syncSelection();
     buildMinimap();
-    drawWires();
     save();
     toast(
       created.length === 1
@@ -538,18 +620,20 @@
     );
   }
 
-  // The first free slot to the right, so duplicates read in the order you forked
+  // The first free slot to the right, so copies read in the order you made
   // them. Falls back to the grid if the row is full.
   function beside(frame) {
-    const pitchX = FW + GX;
+    const w = wOf(frame);
+    const h = hOf(frame);
     for (let i = 1; i <= 12; i++) {
-      const x = frame.x + pitchX * i;
+      const x = frame.x + (w + GX) * i;
       const clash = frames.some(
-        (f) => Math.abs(f.x - x) < FW * 0.5 && Math.abs(f.y - frame.y) < FH * 0.5
+        (f) =>
+          x < f.x + wOf(f) + GX / 2 && x + w > f.x - GX / 2 && frame.y < f.y + hOf(f) + GY / 2 && frame.y + h > f.y - GY / 2
       );
       if (!clash) return [x, frame.y];
     }
-    return freeSlot();
+    return freeSlot(w, h);
   }
 
   function removeSelected() {
@@ -564,7 +648,6 @@
     selected.clear();
     syncSelection();
     buildMinimap();
-    drawWires();
     renderDrawer();
     updateEmpty();
     save();
@@ -577,7 +660,6 @@
     layoutAll();
     syncSelection();
     buildMinimap();
-    drawWires();
     renderDrawer();
     save();
     fit();
@@ -645,8 +727,8 @@
       if (!f.mm) return;
       f.mm.style.left = (f.x - mmOrigin.x) * mmScale + 'px';
       f.mm.style.top = (f.y - mmOrigin.y) * mmScale + 'px';
-      f.mm.style.width = Math.max(2, FW * mmScale) + 'px';
-      f.mm.style.height = Math.max(2, FH * mmScale) + 'px';
+      f.mm.style.width = Math.max(2, wOf(f) * mmScale) + 'px';
+      f.mm.style.height = Math.max(2, hOf(f) * mmScale) + 'px';
       f.mm.classList.toggle('is-selected', selected.has(f.id));
     });
     updateMinimapView();
@@ -692,9 +774,8 @@
         state: f.state,
         x: f.x,
         y: f.y,
-        // The fork's lineage: which frame it was taken from. It is what draws
-        // the flow, and it is the only new field this model needed.
-        parent: f.parent || null,
+        w: wOf(f),
+        h: hOf(f),
       })),
       comments,
     };
@@ -717,7 +798,10 @@
       return;
     }
     saveInFlight = true;
-    const body = JSON.stringify({ layout: { frames: snapshot().frames, screens: ADDED }, comments });
+    const body = JSON.stringify({
+      layout: { frames: snapshot().frames, screens: ADDED, settings: { snap: snapOn } },
+      comments,
+    });
     try {
       const res = await fetch('/__canvas/state', {
         method: 'PUT',
@@ -747,7 +831,12 @@
         const data = await res.json();
         const layout = data.layout;
         if (layout && Array.isArray(layout.frames) && layout.frames.length) {
-          return { frames: layout.frames, screens: layout.screens || [], comments: data.comments || {} };
+          return {
+            frames: layout.frames,
+            screens: layout.screens || [],
+            settings: layout.settings || null,
+            comments: data.comments || {},
+          };
         }
         // An empty .canvas/ is not a saved layout — lay the screens out fresh.
         return null;
@@ -761,7 +850,12 @@
       const parsed = JSON.parse(raw);
       if (parsed && parsed.frames) return parsed;
       if (parsed && parsed.layout)
-        return { frames: parsed.layout.frames, screens: parsed.layout.screens || [], comments: parsed.comments };
+        return {
+          frames: parsed.layout.frames,
+          screens: parsed.layout.screens || [],
+          settings: parsed.layout.settings || null,
+          comments: parsed.comments,
+        };
     } catch (err) {
       /* unreadable */
     }
@@ -1078,17 +1172,44 @@
 
   function openMenu() {
     menuEl.innerHTML =
+      `<button type="button" class="popover__item" data-menu="dupe"><span>Duplicate selection</span><span>${selected.size || 0}</span></button>` +
       `<button type="button" class="popover__item" data-menu="rescan"><span>Rescan screens</span><span>${ROUTES.length} found</span></button>` +
       `<button type="button" class="popover__item" data-menu="reset"><span>Reset layout</span><span>${frames.length} screens</span></button>` +
       `<button type="button" class="popover__item" data-menu="clear"><span>Clear comments</span><span></span></button>`;
     placePopover(menuEl, menuBtn);
   }
 
+  // A screen size is a viewport preset, not a free number: three targets, one
+  // click, and the frame reflows live behind the menu.
+  function openSizeMenu(frame, anchor) {
+    const active = sizeMatch(wOf(frame), hOf(frame));
+    picker.hidden = true;
+    menuEl.hidden = true;
+    sizeMenu.innerHTML =
+      `<div class="popover__title">Screen size</div>` +
+      SIZES.map(
+        (s) =>
+          `<button type="button" class="popover__item${active && active.id === s.id ? ' is-on' : ''}" data-size="${s.id}">` +
+          `<span>${s.label}</span><span>${sizeLabel(s.w, s.h)}</span></button>`
+      ).join('');
+    sizeMenu.dataset.frame = frame.id;
+    sizeMenu.hidden = false;
+    const r = anchor.getBoundingClientRect();
+    const w = sizeMenu.offsetWidth;
+    sizeMenu.style.left = clamp(r.left, 10, window.innerWidth - w - 10) + 'px';
+    sizeMenu.style.top = r.bottom + 6 + 'px';
+  }
+
+  function hideSizeMenu() {
+    sizeMenu.hidden = true;
+    delete sizeMenu.dataset.frame;
+  }
+
   // ---------------------------------------------------------------- pointer
 
   stage.addEventListener('pointerdown', (e) => {
-    if (e.button === 1 || (e.button === 0 && spaceDown)) {
-      startPan(e);
+    if (e.button === 1 || e.button === 2 || (e.button === 0 && spaceDown)) {
+      startPan(e, false);
       return;
     }
     if (e.button !== 0) return;
@@ -1105,15 +1226,22 @@
       else startMarquee(e);
       return;
     }
-    startMarquee(e);
+    // Empty canvas behaves like a map: drag to pan, ⇧-drag to marquee-select,
+    // a plain click to clear. Panning is the move people make most; making it
+    // the unmodified gesture is what makes the canvas feel navigable.
+    if (e.shiftKey) startMarquee(e);
+    else startPan(e, true);
   });
+
+  // Right-drag is a pan, not a menu.
+  stage.addEventListener('contextmenu', (e) => e.preventDefault());
 
   // Double-clicking empty canvas is the quickest way to drill in, the way it
   // works in Maps and Figma.
   stage.addEventListener('dblclick', (e) => {
-    if (e.target.closest('.frame, #zoom, #minimap, #selbar')) return;
+    if (e.target.closest('.frame, #minimap, #selbar')) return;
     if (cam.z >= MAXZ) return;
-    zoomAnim(e.clientX - stageLeft, e.clientY - stageTop, cam.z * 1.6, 200);
+    zoomAnim(e.clientX - stageLeft, e.clientY - stageTop, cam.z * 1.6, 220);
   });
 
   framesEl.addEventListener('dblclick', (e) => {
@@ -1126,15 +1254,25 @@
     focusFrame(frame);
   });
 
-  function startPan(e) {
+  function startPan(e, tapClears) {
     e.preventDefault();
     stopAnim();
     const start = { sx: e.clientX, sy: e.clientY, cx: cam.x, cy: cam.y };
+    // Recent samples, so release can hand the remaining speed to a fling.
+    const samples = [{ t: performance.now(), x: e.clientX, y: e.clientY }];
+    let moved = false;
     stage.classList.add('is-panning');
     markLive();
     const move = (ev) => {
-      cam.x = start.cx + (ev.clientX - start.sx);
-      cam.y = start.cy + (ev.clientY - start.sy);
+      const dx = ev.clientX - start.sx;
+      const dy = ev.clientY - start.sy;
+      if (!moved && Math.abs(dx) + Math.abs(dy) < 3) return;
+      moved = true;
+      cam.x = start.cx + dx;
+      cam.y = start.cy + dy;
+      const now = performance.now();
+      samples.push({ t: now, x: ev.clientX, y: ev.clientY });
+      while (samples.length > 2 && now - samples[0].t > 90) samples.shift();
       markLive();
       applyCam();
     };
@@ -1142,9 +1280,19 @@
       stage.classList.remove('is-panning');
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      if (moved && samples.length > 1) {
+        const a = samples[0];
+        const b = samples[samples.length - 1];
+        const dt = Math.max(1, b.t - a.t);
+        startFling(((b.x - a.x) / dt) * 16.667, ((b.y - a.y) / dt) * 16.667);
+      } else if (!moved && tapClears) {
+        clearSelection();
+      }
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   }
 
   function startMove(e, frameEl, clickToFly) {
@@ -1169,28 +1317,45 @@
     const tol = Math.min(7 / cam.z, SNAP / 2);
     let moved = false;
 
-    // Grid first, then pull onto a neighbour's edge or centre if one is close —
-    // that is what makes two frames line up exactly instead of near-miss.
-    const edgesX = (x) => [x, x + FW / 2, x + FW];
-    const edgesY = (y) => [y, y + FH / 2, y + FH];
+    // When snapping is on the grid is the law: an alignment only wins if the
+    // edge it pulls to is itself on the grid, otherwise the frame would land on
+    // a neighbour and off the 24px lattice — the worst of both. With snapping
+    // off, edges *and* centres pull, because exact alignment is the only goal.
+    const onGrid = (v) => Math.abs(v - Math.round(v / SNAP) * SNAP) < 0.6;
+    const edgesX = (f) =>
+      snapOn ? [f.x, f.x + wOf(f)] : [f.x, f.x + wOf(f) / 2, f.x + wOf(f)];
+    const edgesY = (f) =>
+      snapOn ? [f.y, f.y + hOf(f)] : [f.y, f.y + hOf(f) / 2, f.y + hOf(f)];
+    const movingX = [anchor.f.x, anchor.f.x + wOf(anchor.f) / 2, anchor.f.x + wOf(anchor.f)];
+    const movingY = [anchor.f.y, anchor.f.y + hOf(anchor.f) / 2, anchor.f.y + hOf(anchor.f)];
 
     function align(nx, ny, free) {
       let sx = null;
       let sy = null;
       if (!free) {
+        // Shift the anchor by the delta first, then test where its edges would
+        // land — the same shape as before, with each frame's own size.
+        const offX = nx - anchor.f.x;
+        const offY = ny - anchor.f.y;
+        const mx = movingX.map((v) => v + offX);
+        const my = movingY.map((v) => v + offY);
         others.forEach((o) => {
-          edgesX(o.x).forEach((ox) => {
-            edgesX(nx).forEach((mx) => {
-              const d = ox - mx;
-              if (Math.abs(d) <= tol && (!sx || Math.abs(d) < Math.abs(sx.d))) sx = { d, at: ox };
+          edgesX(o)
+            .filter((ox) => !snapOn || onGrid(ox))
+            .forEach((ox) => {
+              mx.forEach((v) => {
+                const d = ox - v;
+                if (Math.abs(d) <= tol && (!sx || Math.abs(d) < Math.abs(sx.d))) sx = { d, at: ox };
+              });
             });
-          });
-          edgesY(o.y).forEach((oy) => {
-            edgesY(ny).forEach((my) => {
-              const d = oy - my;
-              if (Math.abs(d) <= tol && (!sy || Math.abs(d) < Math.abs(sy.d))) sy = { d, at: oy };
+          edgesY(o)
+            .filter((oy) => !snapOn || onGrid(oy))
+            .forEach((oy) => {
+              my.forEach((v) => {
+                const d = oy - v;
+                if (Math.abs(d) <= tol && (!sy || Math.abs(d) < Math.abs(sy.d))) sy = { d, at: oy };
+              });
             });
-          });
         });
       }
       return { x: nx + (sx ? sx.d : 0), y: ny + (sy ? sy.d : 0), gx: sx, gy: sy };
@@ -1208,11 +1373,19 @@
         moved = true;
         document.body.classList.add('is-dragging');
       }
-      // Default: land on the 24px grid, then let a neighbour's edge or centre
-      // pull the frame the last few pixels. ⌥ is free 1:1 movement.
+      // Grid first when snapping is on, then a neighbour's edge or centre pulls
+      // the frame the last few pixels. ⌥ is free 1:1 movement, always.
+      const rawX = anchor.x + dx;
+      const rawY = anchor.y + dy;
+      const base = ev.altKey
+        ? { x: rawX, y: rawY }
+        : {
+            x: snapOn ? Math.round(rawX / SNAP) * SNAP : rawX,
+            y: snapOn ? Math.round(rawY / SNAP) * SNAP : rawY,
+          };
       const snapped = ev.altKey
-        ? { x: anchor.x + dx, y: anchor.y + dy, gx: null, gy: null }
-        : align(Math.round((anchor.x + dx) / SNAP) * SNAP, Math.round((anchor.y + dy) / SNAP) * SNAP, false);
+        ? { x: base.x, y: base.y, gx: null, gy: null }
+        : align(base.x, base.y, false);
       const offX = snapped.x - anchor.x;
       const offY = snapped.y - anchor.y;
       origins.forEach((o) => {
@@ -1222,7 +1395,6 @@
       });
       showGuides(snapped.gx, snapped.gy);
       layoutMinimap();
-      markWires();
     };
 
     const up = () => {
@@ -1290,7 +1462,7 @@
 
       selected.clear();
       frames.forEach((f) => {
-        if (f.x < wx2 && f.x + FW > wx1 && f.y < wy2 && f.y + FH > wy1) selected.add(f.id);
+        if (f.x < wx2 && f.x + wOf(f) > wx1 && f.y < wy2 && f.y + hOf(f) > wy1) selected.add(f.id);
       });
       syncSelection();
     };
@@ -1313,33 +1485,46 @@
     return v;
   }
 
+  // A mouse wheel sends one chunky notch; a trackpad streams many small deltas
+  // (and its own momentum). They need opposite treatment: a notch animates to
+  // where it points, a stream must track the fingers 1:1 or it feels laggy.
+  function isNotch(e) {
+    return e.deltaMode !== 0 || Math.abs(e.deltaY) >= 40;
+  }
+
   function wheelZoom(clientX, clientY, dy) {
     const sx = clientX - stageLeft;
     const sy = clientY - stageTop;
-    const d = clamp(dy, -140, 140);
-    const factor = Math.exp(-d * 0.0025);
-    // A mouse notch is a discrete step, so it gets a short animation; a
-    // trackpad or pinch streams small deltas and must track the fingers 1:1.
+    const d = clamp(dy, -120, 120);
+    // ~1.2x per notch. The old curve made one notch a 1.4x jump, which is most
+    // of why zooming felt like being teleported rather than steered.
+    const factor = Math.exp(-d * 0.0016);
     if (Math.abs(d) >= 40) {
-      zoomAnim(sx, sy, clamp((zoomGoal || cam.z) * factor, MINZ, MAXZ), 110);
+      zoomAnim(sx, sy, clamp((zoomGoal || cam.z) * factor, MINZ, MAXZ), 150);
     } else {
       zoomAt(sx, sy, factor);
     }
   }
 
-  function wheelPan(dx, dy) {
-    const from = glideTarget || { x: cam.x, y: cam.y };
-    stopAnim();
-    const tx = from.x - clamp(dx, -140, 140);
-    const ty = from.y - clamp(dy, -140, 140);
-    if (Math.abs(dx) >= 40 || Math.abs(dy) >= 40) {
-      glideTo(tx, ty);
+  function wheelPan(dx, dy, notch) {
+    if (notch) {
+      // Accumulate on the pending target so a burst of notches is one motion.
+      const from = glideTarget || { x: cam.x, y: cam.y };
+      stopAnim();
+      glideTo(from.x - dx, from.y - dy);
     } else {
-      cam.x = tx;
-      cam.y = ty;
+      // A trackpad gesture is already smooth; any easing would only add lag.
+      stopAnim();
+      cam.x -= dx;
+      cam.y -= dy;
       markLive();
       applyCam();
     }
+  }
+
+  function applyWheel(clientX, clientY, dx, dy, zoom, notch) {
+    if (zoom) wheelZoom(clientX, clientY, dy);
+    else wheelPan(dx, dy, notch);
   }
 
   function handleWheel(e) {
@@ -1348,11 +1533,15 @@
     if (!(e.target instanceof Node) || !stage.contains(e.target)) return;
 
     e.preventDefault();
-    if (e.ctrlKey || e.metaKey) {
-      wheelZoom(e.clientX, e.clientY, wheelDelta(e.deltaY, e.deltaMode));
-    } else {
-      wheelPan(wheelDelta(e.deltaX, e.deltaMode), wheelDelta(e.deltaY, e.deltaMode));
-    }
+    const zoom = e.ctrlKey || e.metaKey;
+    applyWheel(
+      e.clientX,
+      e.clientY,
+      wheelDelta(e.deltaX, e.deltaMode),
+      wheelDelta(e.deltaY, e.deltaMode),
+      zoom,
+      isNotch(e)
+    );
   }
 
   // On the document, so ⌘-scroll still zooms when the pointer sits over a
@@ -1372,22 +1561,39 @@
       return;
     }
 
+    // The view rect is the handle: grab it anywhere and drag, keeping the point
+    // under your finger. Clicking outside it centres the camera there.
+    const r = mmFrames.getBoundingClientRect();
+    const vx = (-cam.x / cam.z - mmOrigin.x) * mmScale;
+    const vy = (-cam.y / cam.z - mmOrigin.y) * mmScale;
+    const vw = (viewW / cam.z) * mmScale;
+    const vh = (viewH / cam.z) * mmScale;
+    const px = e.clientX - r.left;
+    const py = e.clientY - r.top;
+    const inside = px >= vx - 1 && px <= vx + vw + 1 && py >= vy - 1 && py <= vy + vh + 1;
+    const offset = inside ? { x: px - vx, y: py - vy } : { x: vw / 2, y: vh / 2 };
+
+    minimap.classList.add('is-scrubbing');
     const jump = (ev) => {
-      const r = mmFrames.getBoundingClientRect();
-      const wx = mmOrigin.x + (ev.clientX - r.left) / mmScale;
-      const wy = mmOrigin.y + (ev.clientY - r.top) / mmScale;
+      const box = mmFrames.getBoundingClientRect();
+      const wx = mmOrigin.x + (ev.clientX - box.left - offset.x) / mmScale;
+      const wy = mmOrigin.y + (ev.clientY - box.top - offset.y) / mmScale;
       cam.x = viewW / 2 - wx * cam.z;
       cam.y = viewH / 2 - wy * cam.z;
+      markLive();
       applyCam();
     };
     jump(e);
     const move = (ev) => jump(ev);
     const up = () => {
+      minimap.classList.remove('is-scrubbing');
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
   });
 
   // ---------------------------------------------------------------- keyboard
@@ -1408,14 +1614,27 @@
     if (e.key === 'Escape') {
       picker.hidden = true;
       menuEl.hidden = true;
+      hideSizeMenu();
       composer.hidden = true;
       if (!drawer.hidden) closeDrawer();
       clearSelection();
       return;
     }
     if ((e.metaKey || e.ctrlKey) && (e.key === 'd' || e.key === 'D')) {
+      // Chrome owns ⌘D (bookmark this page), so the canvas never sees it. Plain
+      // D duplicates instead; the menu still swallows the chord so it cannot
+      // look like it worked.
       e.preventDefault();
+      return;
+    }
+    if (!e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 'd' || e.key === 'D')) {
       duplicateSelected();
+      e.preventDefault();
+      return;
+    }
+    if (!e.metaKey && !e.ctrlKey && !e.altKey && (e.key === 's' || e.key === 'S')) {
+      setSnap(!snapOn);
+      e.preventDefault();
       return;
     }
     if (e.key === 'Backspace' || e.key === 'Delete') {
@@ -1483,7 +1702,14 @@
       // map them back onto the page before handing them to the camera.
       const r = frame.iframe.getBoundingClientRect();
       const k = r.width / (frame.iframe.clientWidth || FW);
-      wheelZoom(r.left + data.x * k, r.top + data.y * k, wheelDelta(data.deltaY, data.deltaMode));
+      applyWheel(
+        r.left + data.x * k,
+        r.top + data.y * k,
+        wheelDelta(data.deltaX || 0, data.deltaMode),
+        wheelDelta(data.deltaY, data.deltaMode),
+        !!data.zoom,
+        isNotch({ deltaMode: data.deltaMode || 0, deltaY: data.deltaY || 0 })
+      );
     }
   });
 
@@ -1527,6 +1753,31 @@
   document.getElementById('zoomIn').addEventListener('click', () => zoomStep(1.25));
   document.getElementById('zoomOut').addEventListener('click', () => zoomStep(0.8));
   document.getElementById('zoomFit').addEventListener('click', () => fit());
+  zoomLabel.addEventListener('click', () => zoomToCenter(1));
+
+  // Snapping is a preference, not a mode to hunt for: one switch in the bar,
+  // on by default, remembered with the layout.
+  function setSnap(on, quiet) {
+    snapOn = on;
+    snapBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    snapBtn.title = on ? 'Snap to grid — on (S)' : 'Snap to grid — off (S)';
+    if (quiet) return;
+    toast(on ? 'Snap to grid' : 'Free placement — ⌥ always overrides');
+    save();
+  }
+
+  snapBtn.addEventListener('click', () => setSnap(!snapOn));
+
+  sizeMenu.addEventListener('click', (e) => {
+    const item = e.target.closest('[data-size]');
+    if (!item) return;
+    const id = sizeMenu.dataset.frame;
+    const frame = frames.find((f) => f.id === id);
+    const size = SIZES.find((s) => s.id === item.dataset.size);
+    if (!frame || !size) return;
+    setFrameSize(frame, size);
+    hideSizeMenu();
+  });
 
   picker.addEventListener('click', (e) => {
     const item = e.target.closest('[data-screen]');
@@ -1604,6 +1855,11 @@
     const item = e.target.closest('[data-menu]');
     if (!item) return;
     menuEl.hidden = true;
+    if (item.dataset.menu === 'dupe') {
+      if (selected.size) duplicateSelected();
+      else toast('Select a screen first');
+      return;
+    }
     if (item.dataset.menu === 'rescan') {
       try {
         localStorage.removeItem(CRAWL_KEY);
@@ -1649,6 +1905,7 @@
   document.addEventListener('pointerdown', (e) => {
     if (!picker.hidden && !picker.contains(e.target) && !addBtn.contains(e.target)) picker.hidden = true;
     if (!menuEl.hidden && !menuEl.contains(e.target) && !menuBtn.contains(e.target)) menuEl.hidden = true;
+    if (!sizeMenu.hidden && !sizeMenu.contains(e.target) && !e.target.closest('.frame__size')) hideSizeMenu();
     if (!composer.hidden && !composer.contains(e.target) && !commentBtn.contains(e.target)) composer.hidden = true;
   });
 
@@ -1731,68 +1988,6 @@
     });
   }
 
-  // ---------------------------------------------------------------- flows
-  //
-  // A fork remembers where it came from, so the path you actually walked gets
-  // recorded as you explore instead of being declared in a config. Frame B was
-  // duplicated from frame A at a moment, and the wire says so.
-  //
-  // The wires live inside #world, which the camera transforms, so they pan and
-  // zoom for free; the only thing that needs redrawing is a frame moving.
-
-  function markWires() {
-    wiresDirty = true;
-    applyCam();
-  }
-
-  function wireEndpoints(from, to) {
-    // Centre-to-centre along the shorter axis, so a row reads left to right and
-    // a column reads top to bottom.
-    const dx = to.x - from.x;
-    const dy = to.y - from.y;
-    if (Math.abs(dx) >= Math.abs(dy)) {
-      const dir = dx >= 0 ? 1 : -1;
-      return {
-        a: { x: dir > 0 ? from.x + FW : from.x, y: from.y + FH / 2 },
-        b: { x: dir > 0 ? to.x : to.x + FW, y: to.y + FH / 2 },
-        dir,
-      };
-    }
-    const dir = dy >= 0 ? 1 : -1;
-    return {
-      a: { x: from.x + FW / 2, y: dir > 0 ? from.y + FH : from.y },
-      b: { x: to.x + FW / 2, y: dir > 0 ? to.y : to.y + FH },
-      dir: 0,
-      vertical: true,
-    };
-  }
-
-  function drawWires() {
-    const byId = new Map(frames.map((f) => [f.id, f]));
-    const out = [];
-
-    frames.forEach((frame) => {
-      if (!frame.parent) return;
-      const from = byId.get(frame.parent);
-      if (!from || from === frame) return;
-
-      const { a, b, dir, vertical } = wireEndpoints(from, frame);
-      // A cubic whose controls sit on the same axis leaves the frame straight
-      // out and arrives straight in — a wire, not a scribble across a row.
-      const d = vertical
-        ? `M ${a.x} ${a.y} C ${a.x} ${(a.y + b.y) / 2}, ${b.x} ${(a.y + b.y) / 2}, ${b.x} ${b.y}`
-        : `M ${a.x} ${a.y} C ${(a.x + b.x) / 2} ${a.y}, ${(a.x + b.x) / 2} ${b.y}, ${b.x} ${b.y}`;
-      const head = vertical
-        ? `M ${b.x} ${b.y} l -6 ${-10 * dir} l 12 0 z`
-        : `M ${b.x} ${b.y} l ${-10 * dir} -6 l 0 12 z`;
-
-      out.push(`<path class="wire" d="${d}" />`);
-      out.push(`<path class="wire__head" d="${head}" />`);
-    });
-
-    wires.innerHTML = out.join('');
-  }
-
   // ---------------------------------------------------------------- boot
   //
   // Screens arrive from the server: the project's config if it has one,
@@ -1865,8 +2060,9 @@
     if (saved && Array.isArray(saved.frames) && saved.frames.length) {
       comments = saved.comments || {};
       saved.frames.forEach((f) => {
-        const frame = addFrame(f.screen || f.route, f.x, f.y, f.id, f.route, f.state);
-        frame.parent = f.parent || null;
+        // Older layouts have no size; the desktop default is what they were.
+        const size = { w: f.w || FW, h: f.h || FH };
+        addFrame(f.screen || f.route, f.x, f.y, f.id, f.route, f.state, size);
       });
       uid = saved.frames.length + 1;
     } else {
@@ -1875,7 +2071,6 @@
     }
     syncSelection();
     buildMinimap();
-    drawWires();
     renderDrawer();
     updateEmpty();
     if (frames.length) fit(true);
@@ -1902,6 +2097,7 @@
       if (!ROUTES.some((r) => screenId(r) === screenId(s))) ROUTES.push(s);
     });
 
+    setSnap(!saved || !saved.settings || saved.settings.snap !== false, true);
     init(saved);
     listenForEdits();
 
